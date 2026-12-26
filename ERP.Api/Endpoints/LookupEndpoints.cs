@@ -1,0 +1,149 @@
+using ERP.Application.Abstractions.Persistence;
+using ERP.Domain.Entities;
+using Microsoft.EntityFrameworkCore;
+using System.Security.Claims;
+
+namespace ERP.Api.Endpoints;
+
+public static class LookupEndpoints
+{
+    public static IEndpointRouteBuilder MapLookupEndpoints(this IEndpointRouteBuilder endpoints)
+    {
+        endpoints.MapGet("/lookups/{resource}", GetOptions);
+        endpoints.MapGet("/administration/permissions/options", GetPermissionOptions)
+            .RequireAuthorization(policy => policy.RequireRole("Super Admin"));
+        endpoints.MapGet("/products/by-barcode", GetProductByBarcode);
+        return endpoints;
+    }
+
+    private static async Task<IResult> GetOptions(string resource, ClaimsPrincipal principal, IUnitOfWork unitOfWork, CancellationToken cancellationToken)
+    {
+        var requiredPermissions = resource.ToLowerInvariant() switch
+        {
+            "categories" or "brands" or "units" => new[] { "products.read", "products.create", "products.update" },
+            "products" => new[] { "products.read", "sales.read", "sales.create", "purchases.read", "purchases.create" },
+            "suppliers" => new[] { "suppliers.read", "purchases.read", "purchases.create" },
+            "customers" => new[] { "customers.read", "sales.read", "sales.create" },
+            "sales-invoices" => new[] { "sales.read", "sales.return", "customer-payments.create" },
+            "purchase-invoices" => new[] { "purchases.read", "purchases.return", "supplier-payments.create" },
+            "stock-locations" => new[] { "inventory.read", "inventory.transfer" },
+            "roles" => new[] { "roles.read", "users.create", "users.update" },
+            _ => []
+        };
+        if (!HasAnyPermission(principal, requiredPermissions))
+            return Results.Forbid();
+
+        return resource.ToLowerInvariant() switch
+        {
+            "categories" => Results.Ok(await Options<Category>(unitOfWork, entity => entity.Name, cancellationToken)),
+            "brands" => Results.Ok(await Options<Brand>(unitOfWork, entity => entity.Name, cancellationToken)),
+            "units" => Results.Ok(await Options<Unit>(unitOfWork, entity => entity.Name, cancellationToken)),
+            "suppliers" => Results.Ok(await Options<Supplier>(unitOfWork, entity => entity.Name, cancellationToken)),
+            "customers" => Results.Ok(await Options<Customer>(unitOfWork, entity => entity.Name, cancellationToken)),
+            "products" => Results.Ok(await ProductOptions(unitOfWork, cancellationToken)),
+            "sales-invoices" => Results.Ok(await SalesInvoiceOptions(unitOfWork, cancellationToken)),
+            "purchase-invoices" => Results.Ok(await PurchaseInvoiceOptions(unitOfWork, cancellationToken)),
+            "stock-locations" => Results.Ok(await Options<StockLocation>(unitOfWork, entity => entity.Name, cancellationToken)),
+            "roles" => Results.Ok(await RoleOptions(principal, unitOfWork, cancellationToken)),
+            _ => Results.NotFound()
+        };
+    }
+
+    private static async Task<IResult> GetPermissionOptions(IUnitOfWork unitOfWork, CancellationToken cancellationToken)
+    {
+        var permissions = await unitOfWork.Repository<Permission>().Query()
+            .OrderBy(item => item.Category).ThenBy(item => item.Name)
+            .Select(item => new { value = item.Id, label = item.Name, key = item.PermissionKey, category = item.Category })
+            .ToListAsync(cancellationToken);
+        return Results.Ok(permissions);
+    }
+
+    private static async Task<IReadOnlyList<object>> RoleOptions(
+        ClaimsPrincipal principal,
+        IUnitOfWork unitOfWork,
+        CancellationToken cancellationToken)
+    {
+        var isSuperAdmin = principal.IsInRole("Super Admin");
+        var roles = await unitOfWork.Repository<Role>().Query()
+            .Where(item => item.IsActive && (isSuperAdmin || item.Code != "SUPER_ADMIN"))
+            .OrderBy(item => item.Name)
+            .Select(item => new LookupItem(item.Id, item.Name))
+            .ToListAsync(cancellationToken);
+        return roles.Cast<object>().ToArray();
+    }
+
+    private static async Task<IResult> GetProductByBarcode(string? code, ClaimsPrincipal principal, IUnitOfWork unitOfWork, CancellationToken cancellationToken)
+    {
+        if (!HasAnyPermission(principal, "products.read", "sales.create", "purchases.create"))
+            return Results.Forbid();
+        if (string.IsNullOrWhiteSpace(code))
+            return Results.BadRequest(new { message = "A barcode is required." });
+
+        var product = await unitOfWork.Repository<Product>().Query()
+            .Where(item => item.IsActive && item.Barcode == code.Trim())
+            .Select(item => new
+            {
+                value = item.Id, label = item.ProductName, item.ProductCode,
+                item.Barcode, item.PurchasePrice, item.SellingPrice, item.GstPercentage
+            })
+            .FirstOrDefaultAsync(cancellationToken);
+        return product is null ? Results.NotFound() : Results.Ok(product);
+    }
+
+    private static async Task<IReadOnlyList<object>> ProductOptions(IUnitOfWork unitOfWork, CancellationToken cancellationToken)
+    {
+        var products = await unitOfWork.Repository<Product>().Query()
+            .Where(item => item.IsActive)
+            .OrderBy(item => item.ProductName)
+            .Select(item => new
+            {
+                value = item.Id, label = item.ProductName, item.ProductCode,
+                item.Barcode, item.PurchasePrice, item.SellingPrice, item.GstPercentage
+            })
+            .ToListAsync(cancellationToken);
+        return products.Cast<object>().ToArray();
+    }
+
+    private static async Task<IReadOnlyList<object>> SalesInvoiceOptions(IUnitOfWork unitOfWork, CancellationToken cancellationToken)
+    {
+        var invoices = await unitOfWork.Repository<SalesInvoice>().Query()
+            .OrderByDescending(item => item.InvoiceDate)
+            .ThenBy(item => item.InvoiceNumber)
+            .Select(item => new LookupItem(item.Id, item.InvoiceNumber))
+            .ToListAsync(cancellationToken);
+        return invoices.Cast<object>().ToArray();
+    }
+
+    private static async Task<IReadOnlyList<object>> PurchaseInvoiceOptions(IUnitOfWork unitOfWork, CancellationToken cancellationToken)
+    {
+        var invoices = await unitOfWork.Repository<PurchaseInvoice>().Query()
+            .OrderByDescending(item => item.InvoiceDate)
+            .ThenBy(item => item.InvoiceNumber)
+            .Select(item => new LookupItem(item.Id, item.InvoiceNumber))
+            .ToListAsync(cancellationToken);
+        return invoices.Cast<object>().ToArray();
+    }
+
+    private static async Task<IReadOnlyList<object>> Options<TEntity>(
+        IUnitOfWork unitOfWork,
+        System.Linq.Expressions.Expression<Func<TEntity, string>> label,
+        CancellationToken cancellationToken)
+        where TEntity : Entity
+    {
+        var records = await unitOfWork.Repository<TEntity>().ListAsync(cancellationToken: cancellationToken);
+        var labelSelector = label.Compile();
+        var activeProperty = typeof(TEntity).GetProperty("IsActive");
+        var rows = records
+            .Where(item => activeProperty?.GetValue(item) as bool? != false)
+            .OrderBy(labelSelector)
+            .Select(item => new LookupItem(item.Id, labelSelector(item)))
+            .Cast<object>()
+            .ToArray();
+        return rows;
+    }
+
+    private sealed record LookupItem(long Value, string Label);
+
+    private static bool HasAnyPermission(ClaimsPrincipal principal, params string[] permissions) =>
+        permissions.Length == 0 || permissions.Any(permission => principal.HasClaim("permission", permission));
+}
