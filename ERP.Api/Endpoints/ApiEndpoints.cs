@@ -71,10 +71,7 @@ public static class ApiEndpoints
         }
         catch (FluentValidation.ValidationException exception)
         {
-            var errors = exception.Errors
-                .GroupBy(error => string.IsNullOrWhiteSpace(error.PropertyName) ? "request" : error.PropertyName)
-                .ToDictionary(group => group.Key, group => group.Select(error => error.ErrorMessage).Distinct().ToArray());
-            return Results.ValidationProblem(errors);
+            return ValidationProblemResults.ToProblem(exception);
         }
     }
 

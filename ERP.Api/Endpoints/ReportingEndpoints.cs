@@ -20,9 +20,7 @@ public static class ReportingEndpoints
             }
             catch (ValidationException exception)
             {
-                return Results.ValidationProblem(exception.Errors
-                    .GroupBy(item => string.IsNullOrWhiteSpace(item.PropertyName) ? "request" : item.PropertyName)
-                    .ToDictionary(group => group.Key, group => group.Select(item => item.ErrorMessage).Distinct().ToArray()));
+                return ValidationProblemResults.ToProblem(exception);
             }
         }).RequireAuthorization("permission:reports.read");
         return endpoints;

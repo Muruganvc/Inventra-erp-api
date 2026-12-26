@@ -86,9 +86,7 @@ public static class CommerceEndpoints
             request.Query["search"], request.Query["sortBy"], request.Query["sortDirection"], filters);
     }
 
-    private static IResult ValidationProblem(ValidationException exception) => Results.ValidationProblem(
-        exception.Errors.GroupBy(item => string.IsNullOrWhiteSpace(item.PropertyName) ? "request" : item.PropertyName)
-            .ToDictionary(group => group.Key, group => group.Select(item => item.ErrorMessage).Distinct().ToArray()));
+    private static IResult ValidationProblem(ValidationException exception) => ValidationProblemResults.ToProblem(exception);
 
     private static int ParseInt(string? value, int fallback) => int.TryParse(value, out var parsed) ? parsed : fallback;
 }

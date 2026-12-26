@@ -145,12 +145,7 @@ public static class RecordEndpoints
     }
 
     private static IResult ToValidationProblem(ValidationException exception)
-    {
-        var errors = exception.Errors
-            .GroupBy(error => string.IsNullOrWhiteSpace(error.PropertyName) ? "request" : error.PropertyName)
-            .ToDictionary(group => group.Key, group => group.Select(error => error.ErrorMessage).Distinct().ToArray());
-        return Results.ValidationProblem(errors);
-    }
+        => ValidationProblemResults.ToProblem(exception);
 
     private static int ParseInt(string? value, int fallback) =>
         int.TryParse(value, out var parsed) ? parsed : fallback;
