@@ -60,8 +60,11 @@ builder.Services.AddProblemDetails();
 var allowedOrigins = builder.Configuration["Cors:AllowedOrigins"]?
     .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
     ?? [];
-if (allowedOrigins.Length == 0 && builder.Environment.IsDevelopment())
-    allowedOrigins = ["http://localhost:4200", "https://localhost:4200"];
+if (builder.Environment.IsDevelopment())
+    allowedOrigins = allowedOrigins
+        .Concat(["http://localhost:4200", "https://localhost:4200"])
+        .Distinct(StringComparer.OrdinalIgnoreCase)
+        .ToArray();
 builder.Services.AddCors(options => options.AddPolicy("Angular", policy =>
     policy.WithOrigins(allowedOrigins)
         .AllowAnyHeader()

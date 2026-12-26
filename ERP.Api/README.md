@@ -9,7 +9,7 @@ Configure these values outside source control before starting the API:
 - `ConnectionStrings__PostgreSQLConnection`: PostgreSQL connection string in Npgsql `key=value;...` format. `ConnectionStrings__Default` is also accepted as a compatibility alias. Render's PostgreSQL `DATABASE_URL` (`postgres://` or `postgresql://`) is used as a fallback when neither is set.
 - `Jwt__SigningKey`: random signing key of at least 32 bytes. Keep it stable and secret; changing it invalidates issued access tokens.
 - Optional `Jwt__Issuer` and `Jwt__Audience` (defaults are `Inventra.Api` and `Inventra.Ui`).
-- `Cors__AllowedOrigins`: comma-separated Angular origin(s), without path components (for example, `https://your-frontend.example.com`). `appsettings.json` defaults to the current Render UI origin; override it for other deployments. Local development defaults to localhost:4200. If unset outside Development, the API starts but rejects cross-origin browser requests.
+- `Cors__AllowedOrigins`: comma-separated Angular origin(s), without path components (for example, `https://your-frontend.example.com`). `appsettings.json` defaults to the current Render UI origin; override it for other deployments. Development always adds `http://localhost:4200` and `https://localhost:4200` to configured origins. If unset outside Development, the API starts but rejects cross-origin browser requests.
 - Optional `ProductImages__Path` for product image files. The default is `App_Data/product-images` beneath the API content root; use a Render persistent disk and set this to its mount path (for example, `/var/data/product-images`) if uploaded images must survive restarts or redeploys.
 
 ## Docker and Render
