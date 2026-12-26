@@ -19,7 +19,7 @@ public static class AuthenticationEndpoints
         var group = endpoints.MapGroup("/auth");
         group.MapPost("/login", Login).AllowAnonymous();
         group.MapPost("/refresh", Refresh).AllowAnonymous();
-        group.MapPost("/logout", Logout).RequireAuthorization();
+        group.MapPost("/logout", Logout).AllowAnonymous();
         group.MapGet("/profile", GetProfile).RequireAuthorization("permission:profile.read");
         group.MapPut("/profile", UpdateProfile).RequireAuthorization("permission:profile.update");
         group.MapPost("/change-password", ChangePassword).RequireAuthorization();
@@ -190,7 +190,7 @@ public static class AuthenticationEndpoints
         context.Response.Cookies.Append(RefreshCookie, rawToken, new CookieOptions
         {
             HttpOnly = true,
-            Secure = context.Request.IsHttps || context.RequestServices.GetRequiredService<IWebHostEnvironment>().IsProduction(),
+            Secure = IsSecureCookie(context),
             SameSite = RefreshCookieSameSite(context),
             Path = "/api/auth",
             Expires = current.ExpiresAt
@@ -198,12 +198,18 @@ public static class AuthenticationEndpoints
     }
 
     private static void DeleteRefreshCookie(HttpContext context) => context.Response.Cookies.Delete(RefreshCookie,
-        new CookieOptions { HttpOnly = true, Secure = context.Request.IsHttps, SameSite = RefreshCookieSameSite(context), Path = "/api/auth" });
+        new CookieOptions { HttpOnly = true, Secure = IsSecureCookie(context), SameSite = RefreshCookieSameSite(context), Path = "/api/auth" });
 
-    private static SameSiteMode RefreshCookieSameSite(HttpContext context) =>
-        context.Request.IsHttps && context.RequestServices.GetRequiredService<IWebHostEnvironment>().IsDevelopment()
+    private static bool IsSecureCookie(HttpContext context) =>
+        context.Request.IsHttps || context.RequestServices.GetRequiredService<IWebHostEnvironment>().IsProduction();
+
+    private static SameSiteMode RefreshCookieSameSite(HttpContext context)
+    {
+        var environment = context.RequestServices.GetRequiredService<IWebHostEnvironment>();
+        return environment.IsProduction() || context.Request.IsHttps && environment.IsDevelopment()
             ? SameSiteMode.None
             : SameSiteMode.Lax;
+    }
 
     private static byte[] HashToken(string token) => SHA256.HashData(Encoding.UTF8.GetBytes(token));
     private static bool TryUserId(ClaimsPrincipal principal, out long userId) =>
