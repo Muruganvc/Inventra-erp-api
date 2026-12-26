@@ -6,19 +6,31 @@ The API is implemented with ASP.NET Core Minimal APIs returning `IResult`, Media
 
 Configure these values outside source control before starting the API:
 
-- `ConnectionStrings__PostgreSQLConnection`: PostgreSQL connection string in Npgsql `key=value;...` format. `ConnectionStrings__Default` is also accepted as a compatibility alias.
+- `ConnectionStrings__PostgreSQLConnection`: PostgreSQL connection string in Npgsql `key=value;...` format. `ConnectionStrings__Default` is also accepted as a compatibility alias. Render's PostgreSQL `DATABASE_URL` (`postgres://` or `postgresql://`) is used as a fallback when neither is set.
 - `Jwt__SigningKey`: random signing key of at least 32 bytes. Keep it stable and secret; changing it invalidates issued access tokens.
 - Optional `Jwt__Issuer` and `Jwt__Audience` (defaults are `Inventra.Api` and `Inventra.Ui`).
-- `Cors__AllowedOrigins`: comma-separated Angular origin(s), without path components (for example, `https://your-frontend.example.com`). Required outside Development; local development defaults to localhost:4200.
+- `Cors__AllowedOrigins`: comma-separated Angular origin(s), without path components (for example, `https://your-frontend.example.com`). `appsettings.json` defaults to the current Render UI origin; override it for other deployments. Local development defaults to localhost:4200. If unset outside Development, the API starts but rejects cross-origin browser requests.
 - Optional `ProductImages__Path` for product image files. The default is `App_Data/product-images` beneath the API content root; use a Render persistent disk and set this to its mount path (for example, `/var/data/product-images`) if uploaded images must survive restarts or redeploys.
 
 ## Docker and Render
 
 The repository root contains a multi-stage Dockerfile for the .NET 10 API. Build from the repository root with `docker build -t inventra-erp-api .`; the container listens on `0.0.0.0:10000` and runs as the non-root user provided by the .NET runtime image.
 
-For a Render Web Service, select Docker and deploy from the repository root. Set the connection string, `Jwt__SigningKey` (at least 32 bytes), and `Cors__AllowedOrigins` as Render environment variables. Keep credentials and signing keys out of source control. The Docker image sets `ASPNETCORE_ENVIRONMENT=Production`; Render's `PORT` is not used because the service is explicitly configured for port 10000.
+For a Render Web Service, select Docker and deploy from the repository root. Link a Render PostgreSQL database so `DATABASE_URL` is available, or set `ConnectionStrings__PostgreSQLConnection` in Npgsql format. Also set `Jwt__SigningKey` (at least 32 bytes). The checked-in CORS default allows `https://inventra-erp-ui.onrender.com`; override `Cors__AllowedOrigins` in Render if the frontend origin differs. Keep credentials and signing keys out of source control. The Docker image sets `ASPNETCORE_ENVIRONMENT=Production`; Render's `PORT` is not used because the service is explicitly configured for port 10000.
 
-Swagger/OpenAPI and Scalar remain available only in Development, not on the public production service. Apply the PostgreSQL schema and seed scripts before the first login. The Angular production environment currently uses the relative API URL `/api`; if the frontend is hosted on a separate Render service, configure a same-origin `/api` proxy or point its production API URL at this API service. CORS must list the actual frontend origin.
+Scalar UI is available at `/swagger` and the OpenAPI document at `/openapi/v1.json` in all environments. These docs are public in Production; API operations remain protected by the existing authentication and authorization policies. Apply the PostgreSQL schema and seed scripts before the first login. The Angular production environment currently uses the relative API URL `/api`; if the frontend is hosted on a separate Render service, configure a same-origin `/api` proxy or point its production API URL at this API service. CORS must list the actual frontend origin.
+
+## Database backups
+
+The Administration page exposes **Download backup** to Super Admins. It downloads a plain SQL dump containing database schema, indexes, constraints, sequences, and data. The API runs `pg_dump` from the runtime image, which includes PostgreSQL client 18; connection details are passed through process environment variables rather than command-line arguments. Temporary dump files are deleted after the response completes.
+
+Treat downloaded backups as sensitive: they include business records and account data. Restore with `psql` into a newly created, empty PostgreSQL database, and stop on the first SQL error:
+
+```powershell
+psql --host <host> --username <user> --dbname <empty-database> --set ON_ERROR_STOP=1 --file inventra-erp-backup.sql
+```
+
+The dump omits database ownership and grants, so the restore user owns the restored objects. It does not include cluster-level roles or permissions. Use a PostgreSQL server version compatible with the source database.
 
 ## Project and package versions
 
@@ -36,6 +48,7 @@ All routes below are under `/api`. Except for health, login, and refresh, reques
 - `auth`: login, refresh-cookie rotation, logout, current profile, profile update, and password change.
 - Master data: categories, subcategories, brands, units, suppliers, customers, tax rates, and products (including image upload/read and barcode lookup).
 - Administration: users, roles and permission assignments, permissions, settings, company profile, and selectable lookup lists.
+- Super Admin-only `GET /api/administration/database-backup`: downloads a restorable plain SQL PostgreSQL dump.
 - Inventory: current stock/alerts, movement history, stock adjustments, and location transfers.
 - Commerce: sales and purchase invoice create/list/detail, returns, customer payments, and supplier payments. Invoice/stock/payment writes run transactionally.
 - Dashboard and reports: the report keys configured by the Angular UI, including sales/purchase, product/category/brand sales, stock, GST, profit/loss, and outstanding balances.
