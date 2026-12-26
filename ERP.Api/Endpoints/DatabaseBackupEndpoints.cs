@@ -96,12 +96,22 @@ public static class DatabaseBackupEndpoints
         startInfo.Environment["PGPORT"] = connection.Port.ToString(System.Globalization.CultureInfo.InvariantCulture);
         startInfo.Environment["PGDATABASE"] = connection.Database;
         startInfo.Environment["PGUSER"] = connection.Username;
-        startInfo.Environment["PGSSLMODE"] = connection.SslMode.ToString() switch
+        var sslMode = connection.SslMode.ToString();
+        startInfo.Environment["PGSSLMODE"] = sslMode switch
         {
             "VerifyCA" => "verify-ca",
             "VerifyFull" => "verify-full",
             var mode => mode.ToLowerInvariant()
         };
+        if (sslMode is "VerifyCA" or "VerifyFull")
+        {
+            var rootCertificate = connection.TryGetValue("Root Certificate", out var configuredRootCertificate)
+                ? configuredRootCertificate?.ToString()
+                : null;
+            startInfo.Environment["PGSSLROOTCERT"] = string.IsNullOrWhiteSpace(rootCertificate)
+                ? "/etc/ssl/certs/ca-certificates.crt"
+                : rootCertificate;
+        }
         if (!string.IsNullOrEmpty(connection.Password))
             startInfo.Environment["PGPASSWORD"] = connection.Password;
         if (connection.TryGetValue("Channel Binding", out var channelBinding) && channelBinding is not null)
