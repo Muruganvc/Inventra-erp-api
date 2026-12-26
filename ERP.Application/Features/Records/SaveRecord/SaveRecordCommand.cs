@@ -29,6 +29,14 @@ public sealed class SaveRecordHandler<TEntity>(IUnitOfWork unitOfWork, IPassword
         if (entity is null)
             return null;
 
+        if (request.Id is not null && entity is Product existingProduct &&
+            TryReadOpeningStock(request.Body, out var requestedOpeningStock) &&
+            requestedOpeningStock != existingProduct.OpeningStock)
+        {
+            throw new ValidationException(
+                "Opening stock can only be set when creating a product. Use an inventory adjustment to change on-hand stock.");
+        }
+
         return await unitOfWork.ExecuteInTransactionAsync(async token =>
         {
             entity = new RecordEntityBuilder<TEntity>(entity).WithValues(request.Body, request.Id is not null).Build();
@@ -59,6 +67,23 @@ public sealed class SaveRecordHandler<TEntity>(IUnitOfWork unitOfWork, IPassword
                 result["temporaryPassword"] = temporaryPassword;
             return result;
         }, cancellationToken);
+    }
+
+    private static bool TryReadOpeningStock(JsonElement body, out decimal value)
+    {
+        foreach (var property in body.EnumerateObject())
+        {
+            if (!property.Name.Equals("openingStock", StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (property.Value.ValueKind == JsonValueKind.Number)
+                return property.Value.TryGetDecimal(out value);
+            if (property.Value.ValueKind == JsonValueKind.String)
+                return decimal.TryParse(property.Value.GetString(), NumberStyles.Number, CultureInfo.InvariantCulture, out value);
+            value = 0;
+            return false;
+        }
+        value = 0;
+        return false;
     }
 
     private async Task AddOpeningStockAsync(Product product, CancellationToken cancellationToken)
