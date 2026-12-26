@@ -62,8 +62,6 @@ var allowedOrigins = builder.Configuration["Cors:AllowedOrigins"]?
     ?? [];
 if (allowedOrigins.Length == 0 && builder.Environment.IsDevelopment())
     allowedOrigins = ["http://localhost:4200", "https://localhost:4200"];
-if (allowedOrigins.Length == 0)
-    throw new InvalidOperationException("Configure Cors:AllowedOrigins with the deployed Angular frontend origin(s).");
 builder.Services.AddCors(options => options.AddPolicy("Angular", policy =>
     policy.WithOrigins(allowedOrigins)
         .AllowAnyHeader()
@@ -92,6 +90,9 @@ builder.Services.AddSingleton<IAuthorizationPolicyProvider, PermissionPolicyProv
 builder.Services.AddSingleton<IAuthorizationHandler, PermissionAuthorizationHandler>();
 
 var app = builder.Build();
+
+if (allowedOrigins.Length == 0)
+    app.Logger.LogWarning("Cors:AllowedOrigins is not configured; cross-origin browser requests will not be allowed.");
 
 app.UseExceptionHandler();
 app.UseCors("Angular");
