@@ -34,6 +34,7 @@ public static class ApiEndpoints
         api.MapRecordResource<Permission>("/administration/permissions", "permissions")
             .RequireAuthorization(policy => policy.RequireRole("Super Admin"));
         api.MapRecordResource<AppSetting>("/administration/settings", "settings");
+        api.MapDatabaseBackupEndpoints();
 
         api.MapGet("/company-profile", GetCompanyProfile).WithName("GetCompanyProfile").RequireAuthorization("permission:settings.read");
         api.MapPut("/company-profile", UpdateCompanyProfile).WithName("UpdateCompanyProfile").RequireAuthorization("permission:settings.update");
