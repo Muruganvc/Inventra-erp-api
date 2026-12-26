@@ -57,14 +57,18 @@ builder.Services.AddOpenApi(options =>
     });
 });
 builder.Services.AddProblemDetails();
-if (builder.Environment.IsDevelopment())
-{
-    builder.Services.AddCors(options => options.AddPolicy("AngularDevelopment", policy =>
-        policy.WithOrigins("http://localhost:4200", "https://localhost:4200")
-            .AllowAnyHeader()
-            .AllowAnyMethod()
-            .AllowCredentials()));
-}
+var allowedOrigins = builder.Configuration["Cors:AllowedOrigins"]?
+    .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+    ?? [];
+if (allowedOrigins.Length == 0 && builder.Environment.IsDevelopment())
+    allowedOrigins = ["http://localhost:4200", "https://localhost:4200"];
+if (allowedOrigins.Length == 0)
+    throw new InvalidOperationException("Configure Cors:AllowedOrigins with the deployed Angular frontend origin(s).");
+builder.Services.AddCors(options => options.AddPolicy("Angular", policy =>
+    policy.WithOrigins(allowedOrigins)
+        .AllowAnyHeader()
+        .AllowAnyMethod()
+        .AllowCredentials()));
 builder.Services.AddSingleton<IProductImageStorage, LocalProductImageStorage>();
 var tokenService = new JwtTokenService(builder.Configuration);
 var signingKey = tokenService.GetSigningKey();
@@ -90,8 +94,7 @@ builder.Services.AddSingleton<IAuthorizationHandler, PermissionAuthorizationHand
 var app = builder.Build();
 
 app.UseExceptionHandler();
-if (app.Environment.IsDevelopment())
-    app.UseCors("AngularDevelopment");
+app.UseCors("Angular");
 app.UseAuthentication();
 app.UseAuthorization();
 
