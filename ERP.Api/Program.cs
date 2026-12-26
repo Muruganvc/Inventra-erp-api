@@ -99,14 +99,11 @@ app.UseCors("Angular");
 app.UseAuthentication();
 app.UseAuthorization();
 
-if (app.Environment.IsDevelopment())
-{
-    app.MapOpenApi();
-    app.MapScalarApiReference("/swagger", options => options
-        .WithTitle("Inventra ERP API")
-        .WithOpenApiRoutePattern("/openapi/{documentName}.json")
-        .AddPreferredSecuritySchemes("Bearer"));
-}
+app.MapOpenApi();
+app.MapScalarApiReference("/swagger", options => options
+    .WithTitle("Inventra ERP API")
+    .WithOpenApiRoutePattern("/openapi/{documentName}.json")
+    .AddPreferredSecuritySchemes("Bearer"));
 
 app.UseHttpsRedirection();
 app.MapInventraApi();
