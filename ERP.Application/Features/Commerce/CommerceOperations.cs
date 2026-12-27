@@ -296,7 +296,7 @@ public sealed class CreateSalesInvoiceHandler(IUnitOfWork unitOfWork) : IRequest
         };
     }
 
-    private static string NormalizePhone(string phone) => new(phone.Where(char.IsDigit).ToArray());
+    private static string NormalizePhone(string phone) => new([.. phone.Where(char.IsDigit)]);
 
     internal static async Task<Dictionary<long, Product>> LoadProducts(IUnitOfWork unitOfWork, IEnumerable<long> productIds, CancellationToken token)
     {
