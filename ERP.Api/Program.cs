@@ -57,6 +57,7 @@ builder.Services.AddOpenApi(options =>
     });
 });
 builder.Services.AddProblemDetails();
+builder.Services.AddRateLimiter(options => options.AddGuestOrderRateLimit());
 var allowedOrigins = builder.Configuration["Cors:AllowedOrigins"]?
     .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
     ?? [];
@@ -98,7 +99,9 @@ if (allowedOrigins.Length == 0)
     app.Logger.LogWarning("Cors:AllowedOrigins is not configured; cross-origin browser requests will not be allowed.");
 
 app.UseExceptionHandler();
+app.UseRouting();
 app.UseCors("Angular");
+app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 

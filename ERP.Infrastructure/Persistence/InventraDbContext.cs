@@ -35,6 +35,8 @@ public sealed class InventraDbContext(
     public DbSet<PurchaseInvoiceLine> PurchaseInvoiceLines => Set<PurchaseInvoiceLine>();
     public DbSet<SalesInvoice> SalesInvoices => Set<SalesInvoice>();
     public DbSet<SalesInvoiceLine> SalesInvoiceLines => Set<SalesInvoiceLine>();
+    public DbSet<GuestOrder> GuestOrders => Set<GuestOrder>();
+    public DbSet<GuestOrderLine> GuestOrderLines => Set<GuestOrderLine>();
     public DbSet<PurchaseReturn> PurchaseReturns => Set<PurchaseReturn>();
     public DbSet<PurchaseReturnLine> PurchaseReturnLines => Set<PurchaseReturnLine>();
     public DbSet<SalesReturn> SalesReturns => Set<SalesReturn>();
@@ -70,7 +72,8 @@ public sealed class InventraDbContext(
             ["StockTransferId"] = typeof(StockTransfer), ["SupplierId"] = typeof(Supplier),
             ["CustomerId"] = typeof(Customer), ["PurchaseInvoiceId"] = typeof(PurchaseInvoice),
             ["PurchaseInvoiceLineId"] = typeof(PurchaseInvoiceLine), ["SalesInvoiceId"] = typeof(SalesInvoice),
-            ["SalesInvoiceLineId"] = typeof(SalesInvoiceLine), ["PurchaseReturnId"] = typeof(PurchaseReturn),
+            ["SalesInvoiceLineId"] = typeof(SalesInvoiceLine), ["GuestOrderId"] = typeof(GuestOrder),
+            ["PurchaseReturnId"] = typeof(PurchaseReturn),
             ["SalesReturnId"] = typeof(SalesReturn), ["SupplierPaymentId"] = typeof(SupplierPayment),
             ["CustomerPaymentId"] = typeof(CustomerPayment)
         };
@@ -190,6 +193,9 @@ public sealed class InventraDbContext(
         modelBuilder.Entity<PurchaseInvoice>().HasIndex(x => new { x.InvoiceDate, x.SupplierId });
         modelBuilder.Entity<SalesInvoice>().HasIndex(x => new { x.InvoiceDate, x.CustomerId });
         modelBuilder.Entity<SalesInvoiceLine>().HasIndex(x => new { x.ProductId, x.SalesInvoiceId });
+        modelBuilder.Entity<GuestOrder>().HasIndex(x => x.OrderNumber).IsUnique();
+        modelBuilder.Entity<GuestOrder>().HasIndex(x => new { x.Status, x.CreatedAt });
+        modelBuilder.Entity<GuestOrderLine>().HasIndex(x => new { x.GuestOrderId, x.LineNumber }).IsUnique();
         modelBuilder.Entity<PurchaseInvoiceLine>().HasIndex(x => new { x.ProductId, x.PurchaseInvoiceId });
         modelBuilder.Entity<SupplierPaymentAllocation>().HasIndex(x => x.PurchaseInvoiceId);
         modelBuilder.Entity<CustomerPaymentAllocation>().HasIndex(x => x.SalesInvoiceId);
@@ -223,6 +229,8 @@ public sealed class InventraDbContext(
             [typeof(PurchaseInvoiceLine)] = new() { ["ProductCodeSnapshot"] = 40, ["ProductNameSnapshot"] = 200, ["HsnCodeSnapshot"] = 16 },
             [typeof(SalesInvoice)] = new() { ["InvoiceNumber"] = 40, ["Status"] = 16, ["Notes"] = 2000 },
             [typeof(SalesInvoiceLine)] = new() { ["ProductCodeSnapshot"] = 40, ["ProductNameSnapshot"] = 200, ["HsnCodeSnapshot"] = 16 },
+            [typeof(GuestOrder)] = new() { ["OrderNumber"] = 40, ["CustomerName"] = 200, ["CustomerPhone"] = 32, ["Status"] = 16 },
+            [typeof(GuestOrderLine)] = new() { ["ProductCodeSnapshot"] = 40, ["ProductNameSnapshot"] = 200 },
             [typeof(PurchaseReturn)] = new() { ["ReturnNumber"] = 40, ["Reason"] = 1000 },
             [typeof(PurchaseReturnLine)] = new() { ["Reason"] = 1000 },
             [typeof(SalesReturn)] = new() { ["ReturnNumber"] = 40, ["Reason"] = 1000 },
@@ -323,6 +331,21 @@ public sealed class InventraDbContext(
             table.HasCheckConstraint("ck_sales_invoice_lines_gst_percentage", "gst_percentage BETWEEN 0 AND 100");
             table.HasCheckConstraint("ck_sales_invoice_lines_tax_amount", "tax_amount >= 0");
             table.HasCheckConstraint("ck_sales_invoice_lines_line_total", "line_total >= 0");
+        });
+        modelBuilder.Entity<GuestOrder>().ToTable("guest_orders", table =>
+        {
+            table.HasCheckConstraint("ck_guest_orders_status", "status IN ('Pending','Reviewed')");
+            table.HasCheckConstraint("ck_guest_orders_subtotal", "subtotal >= 0");
+            table.HasCheckConstraint("ck_guest_orders_tax_amount", "tax_amount >= 0");
+            table.HasCheckConstraint("ck_guest_orders_total_amount", "total_amount >= 0");
+        });
+        modelBuilder.Entity<GuestOrderLine>().ToTable("guest_order_lines", table =>
+        {
+            table.HasCheckConstraint("ck_guest_order_lines_quantity", "quantity > 0");
+            table.HasCheckConstraint("ck_guest_order_lines_selling_price", "selling_price >= 0");
+            table.HasCheckConstraint("ck_guest_order_lines_gst_percentage", "gst_percentage BETWEEN 0 AND 100");
+            table.HasCheckConstraint("ck_guest_order_lines_tax_amount", "tax_amount >= 0");
+            table.HasCheckConstraint("ck_guest_order_lines_line_total", "line_total >= 0");
         });
         modelBuilder.Entity<PurchaseReturn>().ToTable("purchase_returns", table => table.HasCheckConstraint("ck_purchase_returns_total", "total_amount >= 0"));
         modelBuilder.Entity<SalesReturn>().ToTable("sales_returns", table => table.HasCheckConstraint("ck_sales_returns_total", "total_amount >= 0"));

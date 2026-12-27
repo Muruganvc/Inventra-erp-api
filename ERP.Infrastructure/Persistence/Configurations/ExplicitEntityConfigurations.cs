@@ -281,6 +281,26 @@ public sealed class SalesInvoiceLineConfiguration : IEntityTypeConfiguration<Sal
     }
 }
 
+public sealed class GuestOrderConfiguration : IEntityTypeConfiguration<GuestOrder>
+{
+    public void Configure(EntityTypeBuilder<GuestOrder> builder)
+    {
+        builder.ToTable("guest_orders");
+        builder.HasKey(x => x.Id);
+        builder.Property(x => x.Id).HasColumnName("id");
+    }
+}
+
+public sealed class GuestOrderLineConfiguration : IEntityTypeConfiguration<GuestOrderLine>
+{
+    public void Configure(EntityTypeBuilder<GuestOrderLine> builder)
+    {
+        builder.ToTable("guest_order_lines");
+        builder.HasKey(x => x.Id);
+        builder.Property(x => x.Id).HasColumnName("id");
+    }
+}
+
 public sealed class PurchaseReturnConfiguration : IEntityTypeConfiguration<PurchaseReturn>
 {
     public void Configure(EntityTypeBuilder<PurchaseReturn> builder)

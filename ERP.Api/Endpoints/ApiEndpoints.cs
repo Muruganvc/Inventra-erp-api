@@ -48,6 +48,7 @@ public static class ApiEndpoints
         api.MapPut("/company-profile", UpdateCompanyProfile).WithName("UpdateCompanyProfile").RequireAuthorization("permission:settings.update");
         api.MapInventoryEndpoints();
         api.MapCommerceEndpoints();
+        api.MapGuestOrderEndpoints();
         api.MapReportingEndpoints();
         api.MapLookupEndpoints();
         api.MapAuditLogEndpoints();
