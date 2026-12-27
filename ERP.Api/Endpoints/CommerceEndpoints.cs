@@ -1,7 +1,10 @@
 using ERP.Application.Features.Commerce;
 using ERP.Application.Features.Records;
+using ERP.Application.Abstractions.Persistence;
+using ERP.Domain.Entities;
 using FluentValidation;
 using MediatR;
+using Microsoft.EntityFrameworkCore;
 
 namespace ERP.Api.Endpoints;
 
@@ -28,7 +31,99 @@ public static class CommerceEndpoints
         endpoints.MapPost("/supplier-payments", async (SupplierPaymentRequest request, ISender sender, CancellationToken token) =>
             await SendCommand(new RecordSupplierPaymentCommand(request), sender, token))
             .RequireAuthorization("permission:supplier-payments.create");
+        endpoints.MapGet("/customer-payments/invoices/{invoiceId:long}/history", GetCustomerPaymentHistory)
+            .RequireAuthorization("permission:customer-payments.create");
+        endpoints.MapGet("/supplier-payments/invoices/{invoiceId:long}/history", GetSupplierPaymentHistory)
+            .RequireAuthorization("permission:supplier-payments.create");
         return endpoints;
+    }
+
+    private static async Task<IResult> GetCustomerPaymentHistory(long invoiceId, IUnitOfWork unitOfWork, CancellationToken cancellationToken)
+    {
+        var invoice = await unitOfWork.Repository<SalesInvoice>().FindAsync(cancellationToken, invoiceId);
+        if (invoice is null) return Results.NotFound();
+
+        var allocations = await (
+            from allocation in unitOfWork.Repository<CustomerPaymentAllocation>().Query()
+            join payment in unitOfWork.Repository<CustomerPayment>().Query()
+                on allocation.CustomerPaymentId equals payment.Id
+            where allocation.SalesInvoiceId == invoiceId
+            orderby payment.PaidAt, payment.Id
+            select new
+            {
+                payment.PaymentNumber,
+                payment.PaidAt,
+                payment.PaymentMethod,
+                allocation.Amount
+            }).ToListAsync(cancellationToken);
+        var returnedAmount = await unitOfWork.Repository<SalesReturn>().Query()
+            .Where(item => item.SalesInvoiceId == invoiceId)
+            .SumAsync(item => (decimal?)item.TotalAmount, cancellationToken) ?? 0m;
+        var paidAmount = 0m;
+        var payments = allocations.Select(item =>
+        {
+            paidAmount += item.Amount;
+            return new
+            {
+                item.PaymentNumber,
+                item.PaidAt,
+                item.PaymentMethod,
+                item.Amount,
+                BalanceAfterPayment = Math.Max(0m, invoice.TotalAmount - paidAmount - returnedAmount)
+            };
+        }).ToArray();
+
+        return Results.Ok(new
+        {
+            invoice.InvoiceNumber,
+            BillAmount = invoice.TotalAmount,
+            PendingAmount = Math.Max(0m, invoice.TotalAmount - paidAmount - returnedAmount),
+            Payments = payments
+        });
+    }
+
+    private static async Task<IResult> GetSupplierPaymentHistory(long invoiceId, IUnitOfWork unitOfWork, CancellationToken cancellationToken)
+    {
+        var invoice = await unitOfWork.Repository<PurchaseInvoice>().FindAsync(cancellationToken, invoiceId);
+        if (invoice is null) return Results.NotFound();
+
+        var allocations = await (
+            from allocation in unitOfWork.Repository<SupplierPaymentAllocation>().Query()
+            join payment in unitOfWork.Repository<SupplierPayment>().Query()
+                on allocation.SupplierPaymentId equals payment.Id
+            where allocation.PurchaseInvoiceId == invoiceId
+            orderby payment.PaidAt, payment.Id
+            select new
+            {
+                payment.PaymentNumber,
+                payment.PaidAt,
+                payment.PaymentMethod,
+                allocation.Amount
+            }).ToListAsync(cancellationToken);
+        var returnedAmount = await unitOfWork.Repository<PurchaseReturn>().Query()
+            .Where(item => item.PurchaseInvoiceId == invoiceId)
+            .SumAsync(item => (decimal?)item.TotalAmount, cancellationToken) ?? 0m;
+        var paidAmount = 0m;
+        var payments = allocations.Select(item =>
+        {
+            paidAmount += item.Amount;
+            return new
+            {
+                item.PaymentNumber,
+                item.PaidAt,
+                item.PaymentMethod,
+                item.Amount,
+                BalanceAfterPayment = Math.Max(0m, invoice.TotalAmount - paidAmount - returnedAmount)
+            };
+        }).ToArray();
+
+        return Results.Ok(new
+        {
+            invoice.InvoiceNumber,
+            BillAmount = invoice.TotalAmount,
+            PendingAmount = Math.Max(0m, invoice.TotalAmount - paidAmount - returnedAmount),
+            Payments = payments
+        });
     }
 
     private static void MapInvoiceResource(IEndpointRouteBuilder endpoints, string route, bool isSales)

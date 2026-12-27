@@ -842,12 +842,16 @@ public sealed class DocumentListHandler(IUnitOfWork unitOfWork) : IRequestHandle
             .Where(item => invoices.ContainsKey(item.SalesInvoiceId))
             .GroupBy(item => item.CustomerPaymentId)
             .ToDictionary(group => group.Key, group => string.Join(", ", group.Select(item => invoices[item.SalesInvoiceId]).Distinct()));
+        var invoiceIdsByPayment = allocations
+            .GroupBy(item => item.CustomerPaymentId)
+            .ToDictionary(group => group.Key, group => group.Select(item => item.SalesInvoiceId).Distinct().ToArray());
 
         return payments.Select(item => new Dictionary<string, object?>
         {
             ["id"] = item.Id,
             ["paymentNumber"] = item.PaymentNumber,
             ["customerName"] = customers.GetValueOrDefault(item.CustomerId),
+            ["salesId"] = invoiceIdsByPayment.GetValueOrDefault(item.Id)?.FirstOrDefault(),
             ["invoiceNumber"] = invoiceNumbers.GetValueOrDefault(item.Id),
             ["amount"] = item.Amount,
             ["method"] = item.PaymentMethod,
@@ -877,12 +881,16 @@ public sealed class DocumentListHandler(IUnitOfWork unitOfWork) : IRequestHandle
             .Where(item => invoices.ContainsKey(item.PurchaseInvoiceId))
             .GroupBy(item => item.SupplierPaymentId)
             .ToDictionary(group => group.Key, group => string.Join(", ", group.Select(item => invoices[item.PurchaseInvoiceId]).Distinct()));
+        var invoiceIdsByPayment = allocations
+            .GroupBy(item => item.SupplierPaymentId)
+            .ToDictionary(group => group.Key, group => group.Select(item => item.PurchaseInvoiceId).Distinct().ToArray());
 
         return payments.Select(item => new Dictionary<string, object?>
         {
             ["id"] = item.Id,
             ["paymentNumber"] = item.PaymentNumber,
             ["supplierName"] = suppliers.GetValueOrDefault(item.SupplierId),
+            ["purchaseId"] = invoiceIdsByPayment.GetValueOrDefault(item.Id)?.FirstOrDefault(),
             ["invoiceNumber"] = invoiceNumbers.GetValueOrDefault(item.Id),
             ["amount"] = item.Amount,
             ["method"] = item.PaymentMethod,
