@@ -271,9 +271,15 @@ public sealed class CreateSalesInvoiceHandler(IUnitOfWork unitOfWork) : IRequest
 
         if (matches.Length == 1)
         {
-            if (!matches[0].IsActive)
+            var customer = matches[0];
+            if (!customer.IsActive)
                 throw new ValidationException("The matching customer is inactive.");
-            return matches[0];
+            if (name is not null && !string.Equals(customer.Name, name, StringComparison.Ordinal))
+            {
+                customer.Name = name;
+                unitOfWork.Repository<Customer>().Update(customer);
+            }
+            return customer;
         }
 
         if (name is null)
