@@ -1,6 +1,7 @@
 using ERP.Application.Abstractions.Persistence;
 using ERP.Application.Features.Records;
 using ERP.Domain.Entities;
+using ERP.Infrastructure.Persistence;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 
@@ -14,6 +15,13 @@ public static class ApiEndpoints
         api.RequireAuthorization();
         api.MapGet("/health", () => Results.Ok(new { status = "ok", service = "Inventra ERP API" }))
             .WithName("HealthCheck").AllowAnonymous();
+        api.MapGet("/database-info", (InventraDbContext database) =>
+        {
+            var connection = database.Database.GetDbConnection();
+            if (string.IsNullOrWhiteSpace(connection.Database))
+                return Results.Problem("The configured database name is unavailable.", statusCode: StatusCodes.Status503ServiceUnavailable);
+            return Results.Ok(new { databaseName = connection.Database, providerName = database.Database.ProviderName });
+        }).WithName("GetDatabaseInfo");
         api.MapAuthenticationEndpoints();
 
         api.MapRecordResource<Category>("/categories", "categories");

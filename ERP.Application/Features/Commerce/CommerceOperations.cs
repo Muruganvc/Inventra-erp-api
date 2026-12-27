@@ -152,6 +152,7 @@ public sealed class CreateSalesInvoiceHandler(IUnitOfWork unitOfWork) : IRequest
     {
         var request = command.Request;
         var products = await LoadProducts(unitOfWork, request.Lines.Select(line => line.ProductId), cancellationToken);
+        var brands = await LoadBrands(unitOfWork, products.Values.Select(product => product.BrandId), cancellationToken);
         var location = await PrimaryLocation(unitOfWork, cancellationToken);
         var totals = Calculate(request.Lines.Select(line => (line.Quantity, line.SellingPrice, line.DiscountPercentage, line.GstPercentage)));
         ValidatePayment(request.PaidAmount, totals.Total);
@@ -210,7 +211,7 @@ public sealed class CreateSalesInvoiceHandler(IUnitOfWork unitOfWork) : IRequest
             if (request.PaidAmount > 0)
                 await AddCustomerPayment(unitOfWork, customer.Id, invoice.Id, request.PaidAmount, request.PaymentMethod, DateTimeOffset.UtcNow, token);
             await unitOfWork.SaveChangesAsync(token);
-            var record = InvoiceRecord(invoice.Id, invoice.InvoiceNumber, customer.Name, invoice.InvoiceDate, totals, request.PaidAmount, request.PaymentMethod, lines);
+            var record = InvoiceRecord(invoice.Id, invoice.InvoiceNumber, customer.Name, invoice.InvoiceDate, totals, request.PaidAmount, request.PaymentMethod, lines, products, brands);
             record["customerPhone"] = customer.Phone;
             return record;
         }, cancellationToken);
@@ -298,6 +299,14 @@ public sealed class CreateSalesInvoiceHandler(IUnitOfWork unitOfWork) : IRequest
         if (products.Count != ids.Length)
             throw new ValidationException("One or more selected products are missing or inactive.");
         return products;
+    }
+
+    internal static async Task<Dictionary<long, Brand>> LoadBrands(IUnitOfWork unitOfWork, IEnumerable<long?> brandIds, CancellationToken token)
+    {
+        var ids = brandIds.Where(id => id.HasValue).Select(id => id.GetValueOrDefault()).Distinct().ToArray();
+        if (ids.Length == 0)
+            return new Dictionary<long, Brand>();
+        return await unitOfWork.Repository<Brand>().Query().Where(item => ids.Contains(item.Id)).ToDictionaryAsync(item => item.Id, token);
     }
 
     internal static async Task<StockLocation> PrimaryLocation(IUnitOfWork unitOfWork, CancellationToken token) =>
@@ -397,18 +406,25 @@ public sealed class CreateSalesInvoiceHandler(IUnitOfWork unitOfWork) : IRequest
 
     internal static Dictionary<string, object?> InvoiceRecord(long id, string number, string party, DateOnly date,
         (decimal Subtotal, decimal Discount, decimal Tax, decimal Total) totals, decimal paid, string method,
-        IReadOnlyList<SalesInvoiceLine>? salesLines = null) => new()
+        IReadOnlyList<SalesInvoiceLine> salesLines, IReadOnlyDictionary<long, Product> products,
+        IReadOnlyDictionary<long, Brand> brands) => new()
     {
         ["id"] = id, ["invoiceNumber"] = number, ["customerName"] = party, ["supplierName"] = party,
         ["partyName"] = party, ["invoiceDate"] = date, ["subtotal"] = totals.Subtotal,
         ["discountTotal"] = totals.Discount, ["taxAmount"] = totals.Tax,
         ["totalAmount"] = totals.Total, ["paidAmount"] = paid, ["balanceAmount"] = totals.Total - paid,
         ["paymentStatus"] = PaymentStatus(paid, totals.Total), ["paymentMethod"] = method,
-        ["lines"] = salesLines?.Select(line => new Dictionary<string, object?>
+        ["lines"] = salesLines.Select(line =>
         {
-            ["productName"] = line.ProductNameSnapshot, ["quantity"] = line.Quantity,
-            ["rate"] = line.SellingPrice, ["sellingPrice"] = line.SellingPrice,
-            ["discountPercentage"] = line.DiscountPercentage, ["gstPercentage"] = line.GstPercentage
+            var product = products.GetValueOrDefault(line.ProductId);
+            var brand = product?.BrandId is { } brandId ? brands.GetValueOrDefault(brandId) : null;
+            return new Dictionary<string, object?>
+            {
+                ["productId"] = line.ProductId, ["productName"] = line.ProductNameSnapshot,
+                ["brandId"] = product?.BrandId, ["brandName"] = brand?.Name, ["companyName"] = brand?.CompanyName,
+                ["quantity"] = line.Quantity, ["rate"] = line.SellingPrice, ["sellingPrice"] = line.SellingPrice,
+                ["discountPercentage"] = line.DiscountPercentage, ["gstPercentage"] = line.GstPercentage
+            };
         }).ToArray()
     };
 
@@ -720,11 +736,14 @@ public sealed class InvoiceDetailHandler(IUnitOfWork unitOfWork) : IRequestHandl
             var invoice = await unitOfWork.Repository<SalesInvoice>().FindAsync(cancellationToken, request.Id);
             if (invoice is null) return null;
             var lines = await unitOfWork.Repository<SalesInvoiceLine>().Query().Where(item => item.SalesInvoiceId == invoice.Id).OrderBy(item => item.LineNumber).ToListAsync(cancellationToken);
+            var productIds = lines.Select(line => line.ProductId).Distinct().ToArray();
+            var products = await unitOfWork.Repository<Product>().Query().Where(item => productIds.Contains(item.Id)).ToDictionaryAsync(item => item.Id, cancellationToken);
+            var brands = await CreateSalesInvoiceHandler.LoadBrands(unitOfWork, products.Values.Select(product => product.BrandId), cancellationToken);
             var customer = invoice.CustomerId is { } customerId ? await unitOfWork.Repository<Customer>().FindAsync(cancellationToken, customerId) : null;
             var paid = await unitOfWork.Repository<CustomerPaymentAllocation>().Query().Where(item => item.SalesInvoiceId == invoice.Id).SumAsync(item => (decimal?)item.Amount, cancellationToken) ?? 0m;
             var returned = await unitOfWork.Repository<SalesReturn>().Query().Where(item => item.SalesInvoiceId == invoice.Id).SumAsync(item => (decimal?)item.TotalAmount, cancellationToken) ?? 0m;
             var totals = (invoice.Subtotal, invoice.DiscountAmount, invoice.TaxAmount, invoice.TotalAmount);
-            var record = CreateSalesInvoiceHandler.InvoiceRecord(invoice.Id, invoice.InvoiceNumber, customer?.Name ?? "Walk-in", invoice.InvoiceDate, totals, paid + returned, "Cash", lines);
+            var record = CreateSalesInvoiceHandler.InvoiceRecord(invoice.Id, invoice.InvoiceNumber, customer?.Name ?? "Walk-in", invoice.InvoiceDate, totals, paid + returned, "Cash", lines, products, brands);
             record["paidAmount"] = paid;
             record["balanceAmount"] = invoice.TotalAmount - paid - returned;
             record["paymentStatus"] = CreateSalesInvoiceHandler.PaymentStatus(paid + returned, invoice.TotalAmount);

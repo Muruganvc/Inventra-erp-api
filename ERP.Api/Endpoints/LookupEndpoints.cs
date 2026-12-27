@@ -83,11 +83,32 @@ public static class LookupEndpoints
             .Where(item => item.IsActive && item.Barcode == code.Trim())
             .Select(item => new
             {
-                value = item.Id, label = item.ProductName, item.ProductCode,
+                item.Id, item.ProductName, item.BrandId, item.ProductCode,
                 item.Barcode, item.PurchasePrice, item.SellingPrice, item.GstPercentage
             })
             .FirstOrDefaultAsync(cancellationToken);
-        return product is null ? Results.NotFound() : Results.Ok(product);
+        if (product is null)
+            return Results.NotFound();
+
+        var brand = product.BrandId is { } brandId
+            ? await unitOfWork.Repository<Brand>().Query()
+                .Where(item => item.Id == brandId)
+                .Select(item => new BrandIdentity(item.Name, item.CompanyName))
+                .FirstOrDefaultAsync(cancellationToken)
+            : null;
+        return Results.Ok(new
+        {
+            value = product.Id,
+            label = product.ProductName,
+            brandId = product.BrandId,
+            brandName = brand?.Name,
+            companyName = brand?.CompanyName,
+            product.ProductCode,
+            product.Barcode,
+            product.PurchasePrice,
+            product.SellingPrice,
+            product.GstPercentage
+        });
     }
 
     private static async Task<IReadOnlyList<object>> ProductOptions(IUnitOfWork unitOfWork, CancellationToken cancellationToken)
@@ -97,11 +118,34 @@ public static class LookupEndpoints
             .OrderBy(item => item.ProductName)
             .Select(item => new
             {
-                value = item.Id, label = item.ProductName, item.ProductCode,
+                item.Id, item.ProductName, item.BrandId, item.ProductCode,
                 item.Barcode, item.PurchasePrice, item.SellingPrice, item.GstPercentage
             })
             .ToListAsync(cancellationToken);
-        return products.Cast<object>().ToArray();
+        var brandIds = products.Where(item => item.BrandId.HasValue).Select(item => item.BrandId!.Value).Distinct().ToArray();
+        var brands = brandIds.Length == 0
+            ? new Dictionary<long, BrandIdentity>()
+            : await unitOfWork.Repository<Brand>().Query()
+                .Where(item => brandIds.Contains(item.Id))
+                .ToDictionaryAsync(item => item.Id, item => new BrandIdentity(item.Name, item.CompanyName), cancellationToken);
+
+        return products.Select(product =>
+        {
+            var brand = product.BrandId is { } brandId ? brands.GetValueOrDefault(brandId) : null;
+            return (object)new
+            {
+                value = product.Id,
+                label = product.ProductName,
+                brandId = product.BrandId,
+                brandName = brand?.Name,
+                companyName = brand?.CompanyName,
+                product.ProductCode,
+                product.Barcode,
+                product.PurchasePrice,
+                product.SellingPrice,
+                product.GstPercentage
+            };
+        }).ToArray();
     }
 
     private static async Task<IReadOnlyList<object>> SalesInvoiceOptions(IUnitOfWork unitOfWork, CancellationToken cancellationToken)
@@ -143,6 +187,7 @@ public static class LookupEndpoints
     }
 
     private sealed record LookupItem(long Value, string Label);
+    private sealed record BrandIdentity(string Name, string? CompanyName);
 
     private static bool HasAnyPermission(ClaimsPrincipal principal, params string[] permissions) =>
         permissions.Length == 0 || permissions.Any(permission => principal.HasClaim("permission", permission));
