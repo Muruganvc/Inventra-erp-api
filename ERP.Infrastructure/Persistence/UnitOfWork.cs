@@ -56,9 +56,19 @@ public sealed class UnitOfWork(DbContext context) : IUnitOfWork
             await transaction.CommitAsync(cancellationToken);
             return result;
         }
-        catch
+        catch (Exception operationException)
         {
-            await transaction.RollbackAsync(cancellationToken);
+            try
+            {
+                await transaction.RollbackAsync(CancellationToken.None);
+            }
+            catch (Exception rollbackException)
+            {
+                throw new AggregateException(
+                    "The database operation failed and its transaction could not be rolled back.",
+                    operationException,
+                    rollbackException);
+            }
             throw;
         }
     }

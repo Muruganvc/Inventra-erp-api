@@ -28,8 +28,8 @@ public sealed record SalesReturnRequest(long SalesId, IReadOnlyList<ReturnLineIn
 public sealed record PurchaseReturnRequest(long PurchaseId, IReadOnlyList<ReturnLineInput> Lines);
 public sealed record CreateSalesReturnCommand(SalesReturnRequest Request) : IRequest<bool>;
 public sealed record CreatePurchaseReturnCommand(PurchaseReturnRequest Request) : IRequest<bool>;
-public sealed record CustomerPaymentRequest(long CustomerId, long SalesId, decimal Amount, string Method, DateTimeOffset PaidAt);
-public sealed record SupplierPaymentRequest(long SupplierId, long PurchaseId, decimal Amount, string Method, DateTimeOffset PaidAt);
+public sealed record CustomerPaymentRequest(long CustomerId, long SalesId, decimal Amount, string Method, DateOnly PaidAt);
+public sealed record SupplierPaymentRequest(long SupplierId, long PurchaseId, decimal Amount, string Method, DateOnly PaidAt);
 public sealed record RecordCustomerPaymentCommand(CustomerPaymentRequest Request) : IRequest<bool>;
 public sealed record RecordSupplierPaymentCommand(SupplierPaymentRequest Request) : IRequest<bool>;
 public sealed record InvoiceListQuery(PageQuery Page, bool Sales) : IRequest<PageResult<Dictionary<string, object?>>>;
@@ -410,6 +410,9 @@ public sealed class CreateSalesInvoiceHandler(IUnitOfWork unitOfWork) : IRequest
         }, token);
     }
 
+    internal static DateTimeOffset PaymentDateAtUtcMidnight(DateOnly date) =>
+        new(date.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc));
+
     internal static Dictionary<string, object?> InvoiceRecord(long id, string number, string party, DateOnly date,
         (decimal Subtotal, decimal Discount, decimal Tax, decimal Total) totals, decimal paid, string method,
         IReadOnlyList<SalesInvoiceLine> salesLines, IReadOnlyDictionary<long, Product> products,
@@ -536,7 +539,7 @@ public sealed class RecordCustomerPaymentHandler(IUnitOfWork unitOfWork) : IRequ
             throw new ValidationException("Payment exceeds the invoice's outstanding balance.");
         return await unitOfWork.ExecuteInTransactionAsync(async token =>
         {
-            await CreateSalesInvoiceHandler.AddCustomerPayment(unitOfWork, request.CustomerId, invoice.Id, request.Amount, request.Method, request.PaidAt, token);
+            await CreateSalesInvoiceHandler.AddCustomerPayment(unitOfWork, request.CustomerId, invoice.Id, request.Amount, request.Method, CreateSalesInvoiceHandler.PaymentDateAtUtcMidnight(request.PaidAt), token);
             await unitOfWork.SaveChangesAsync(token);
             return true;
         }, cancellationToken);
@@ -560,7 +563,7 @@ public sealed class RecordSupplierPaymentHandler(IUnitOfWork unitOfWork) : IRequ
             throw new ValidationException("Payment exceeds the invoice's outstanding balance.");
         return await unitOfWork.ExecuteInTransactionAsync(async token =>
         {
-            await CreatePurchaseInvoiceHandler.AddSupplierPayment(unitOfWork, request.SupplierId, invoice.Id, request.Amount, request.Method, request.PaidAt, token);
+            await CreatePurchaseInvoiceHandler.AddSupplierPayment(unitOfWork, request.SupplierId, invoice.Id, request.Amount, request.Method, CreateSalesInvoiceHandler.PaymentDateAtUtcMidnight(request.PaidAt), token);
             await unitOfWork.SaveChangesAsync(token);
             return true;
         }, cancellationToken);
@@ -823,13 +826,69 @@ public sealed class DocumentListHandler(IUnitOfWork unitOfWork) : IRequestHandle
     {
         var payments = await uow.Repository<CustomerPayment>().Query().OrderByDescending(item => item.PaidAt).ToListAsync(token);
         var customers = await uow.Repository<Customer>().Query().ToDictionaryAsync(item => item.Id, item => item.Name, token);
-        return payments.Select(item => new Dictionary<string, object?> { ["id"] = item.Id, ["paymentNumber"] = item.PaymentNumber, ["customerName"] = customers.GetValueOrDefault(item.CustomerId), ["amount"] = item.Amount, ["paymentMethod"] = item.PaymentMethod, ["paidAt"] = item.PaidAt, ["referenceNumber"] = item.ReferenceNumber }).ToList();
+        var paymentIds = payments.Select(item => item.Id).ToArray();
+        var allocations = paymentIds.Length == 0
+            ? []
+            : await uow.Repository<CustomerPaymentAllocation>().Query()
+                .Where(item => paymentIds.Contains(item.CustomerPaymentId))
+                .ToListAsync(token);
+        var invoiceIds = allocations.Select(item => item.SalesInvoiceId).Distinct().ToArray();
+        var invoices = invoiceIds.Length == 0
+            ? new Dictionary<long, string>()
+            : await uow.Repository<SalesInvoice>().Query()
+                .Where(item => invoiceIds.Contains(item.Id))
+                .ToDictionaryAsync(item => item.Id, item => item.InvoiceNumber, token);
+        var invoiceNumbers = allocations
+            .Where(item => invoices.ContainsKey(item.SalesInvoiceId))
+            .GroupBy(item => item.CustomerPaymentId)
+            .ToDictionary(group => group.Key, group => string.Join(", ", group.Select(item => invoices[item.SalesInvoiceId]).Distinct()));
+
+        return payments.Select(item => new Dictionary<string, object?>
+        {
+            ["id"] = item.Id,
+            ["paymentNumber"] = item.PaymentNumber,
+            ["customerName"] = customers.GetValueOrDefault(item.CustomerId),
+            ["invoiceNumber"] = invoiceNumbers.GetValueOrDefault(item.Id),
+            ["amount"] = item.Amount,
+            ["method"] = item.PaymentMethod,
+            ["paymentMethod"] = item.PaymentMethod,
+            ["paidAt"] = item.PaidAt,
+            ["referenceNumber"] = item.ReferenceNumber
+        }).ToList();
     }
 
     private static async Task<List<Dictionary<string, object?>>> SupplierPayments(IUnitOfWork uow, CancellationToken token)
     {
         var payments = await uow.Repository<SupplierPayment>().Query().OrderByDescending(item => item.PaidAt).ToListAsync(token);
         var suppliers = await uow.Repository<Supplier>().Query().ToDictionaryAsync(item => item.Id, item => item.Name, token);
-        return payments.Select(item => new Dictionary<string, object?> { ["id"] = item.Id, ["paymentNumber"] = item.PaymentNumber, ["supplierName"] = suppliers.GetValueOrDefault(item.SupplierId), ["amount"] = item.Amount, ["paymentMethod"] = item.PaymentMethod, ["paidAt"] = item.PaidAt, ["referenceNumber"] = item.ReferenceNumber }).ToList();
+        var paymentIds = payments.Select(item => item.Id).ToArray();
+        var allocations = paymentIds.Length == 0
+            ? []
+            : await uow.Repository<SupplierPaymentAllocation>().Query()
+                .Where(item => paymentIds.Contains(item.SupplierPaymentId))
+                .ToListAsync(token);
+        var invoiceIds = allocations.Select(item => item.PurchaseInvoiceId).Distinct().ToArray();
+        var invoices = invoiceIds.Length == 0
+            ? new Dictionary<long, string>()
+            : await uow.Repository<PurchaseInvoice>().Query()
+                .Where(item => invoiceIds.Contains(item.Id))
+                .ToDictionaryAsync(item => item.Id, item => item.InvoiceNumber, token);
+        var invoiceNumbers = allocations
+            .Where(item => invoices.ContainsKey(item.PurchaseInvoiceId))
+            .GroupBy(item => item.SupplierPaymentId)
+            .ToDictionary(group => group.Key, group => string.Join(", ", group.Select(item => invoices[item.PurchaseInvoiceId]).Distinct()));
+
+        return payments.Select(item => new Dictionary<string, object?>
+        {
+            ["id"] = item.Id,
+            ["paymentNumber"] = item.PaymentNumber,
+            ["supplierName"] = suppliers.GetValueOrDefault(item.SupplierId),
+            ["invoiceNumber"] = invoiceNumbers.GetValueOrDefault(item.Id),
+            ["amount"] = item.Amount,
+            ["method"] = item.PaymentMethod,
+            ["paymentMethod"] = item.PaymentMethod,
+            ["paidAt"] = item.PaidAt,
+            ["referenceNumber"] = item.ReferenceNumber
+        }).ToList();
     }
 }
