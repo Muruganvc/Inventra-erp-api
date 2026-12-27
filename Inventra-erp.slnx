@@ -3,4 +3,5 @@
   <Project Path="ERP.Application/ERP.Application.csproj" />
   <Project Path="ERP.Domain/ERP.Domain.csproj" />
   <Project Path="ERP.Infrastructure/ERP.Infrastructure.csproj" />
+  <Project Path="Intentra-erp.Console/Intentra-erp.Console.csproj" Id="0d647f32-dd26-4bbf-8d8d-456f83840cbc" />
 </Solution>
