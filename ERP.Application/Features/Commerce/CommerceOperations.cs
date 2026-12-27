@@ -7,7 +7,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace ERP.Application.Features.Commerce;
 
-public sealed record SalesLineInput(long ProductId, decimal Quantity, decimal SellingPrice, decimal DiscountPercentage, decimal GstPercentage);
+public sealed record SalesLineInput(long? ProductId, decimal Quantity, decimal SellingPrice, decimal DiscountPercentage, decimal GstPercentage, string? ProductName = null, string? QuantityUnit = null);
 public sealed record PurchaseLineInput(long ProductId, decimal Quantity, decimal PurchaseRate, decimal DiscountPercentage, decimal GstPercentage);
 public sealed record CreateSalesInvoiceRequest(
     long? CustomerId,
@@ -44,7 +44,9 @@ public sealed class CreateSalesInvoiceValidator : AbstractValidator<CreateSalesI
         RuleFor(command => command.Request.Lines).NotEmpty();
         RuleForEach(command => command.Request.Lines).ChildRules(line =>
         {
-            line.RuleFor(item => item.ProductId).NotEmpty();
+            line.RuleFor(item => item.ProductId).GreaterThan(0).When(item => item.ProductId.HasValue);
+            line.RuleFor(item => item.ProductName).NotEmpty().MaximumLength(200).When(item => !item.ProductId.HasValue);
+            line.RuleFor(item => item.QuantityUnit).MaximumLength(16).When(item => !item.ProductId.HasValue);
             line.RuleFor(item => item.Quantity).GreaterThan(0);
             line.RuleFor(item => item.SellingPrice).GreaterThanOrEqualTo(0);
             line.RuleFor(item => item.DiscountPercentage).InclusiveBetween(0, 100);
@@ -151,7 +153,8 @@ public sealed class CreateSalesInvoiceHandler(IUnitOfWork unitOfWork) : IRequest
     public async Task<Dictionary<string, object?>> Handle(CreateSalesInvoiceCommand command, CancellationToken cancellationToken)
     {
         var request = command.Request;
-        var products = await LoadProducts(unitOfWork, request.Lines.Select(line => line.ProductId), cancellationToken);
+        var productIds = request.Lines.Where(line => line.ProductId.HasValue).Select(line => line.ProductId.GetValueOrDefault());
+        var products = await LoadProducts(unitOfWork, productIds, cancellationToken);
         var brands = await LoadBrands(unitOfWork, products.Values.Select(product => product.BrandId), cancellationToken);
         var location = await PrimaryLocation(unitOfWork, cancellationToken);
         var totals = Calculate(request.Lines.Select(line => (line.Quantity, line.SellingPrice, line.DiscountPercentage, line.GstPercentage)));
@@ -195,19 +198,26 @@ public sealed class CreateSalesInvoiceHandler(IUnitOfWork unitOfWork) : IRequest
 
             var lines = request.Lines.Select((line, index) =>
             {
-                var product = products[line.ProductId];
+                var product = line.ProductId is { } productId ? products[productId] : null;
                 var amount = Calculate([(line.Quantity, line.SellingPrice, line.DiscountPercentage, line.GstPercentage)]);
                 return new SalesInvoiceLine
                 {
-                    SalesInvoiceId = invoice.Id, LineNumber = index + 1, ProductId = product.Id,
-                    ProductCodeSnapshot = product.ProductCode, ProductNameSnapshot = product.ProductName,
-                    HsnCodeSnapshot = product.HsnCode, Quantity = line.Quantity, SellingPrice = line.SellingPrice,
+                    SalesInvoiceId = invoice.Id, LineNumber = index + 1, ProductId = product?.Id,
+                    ProductCodeSnapshot = product?.ProductCode ?? string.Empty,
+                    ProductNameSnapshot = product?.ProductName ?? line.ProductName?.Trim()
+                        ?? throw new ValidationException("A name is required for a free-text sales item."),
+                    QuantityUnitSnapshot = product is null && !string.IsNullOrWhiteSpace(line.QuantityUnit)
+                        ? line.QuantityUnit.Trim() : null,
+                    HsnCodeSnapshot = product?.HsnCode, Quantity = line.Quantity, SellingPrice = line.SellingPrice,
                     DiscountPercentage = line.DiscountPercentage, DiscountAmount = amount.Discount,
                     GstPercentage = line.GstPercentage, TaxAmount = amount.Tax, LineTotal = amount.Total
                 };
             }).ToArray();
             await unitOfWork.Repository<SalesInvoiceLine>().AddRangeAsync(lines, token);
-            await ApplyStockChanges(unitOfWork, products, request.Lines.Select(line => (line.ProductId, -line.Quantity)), location.Id, "Sale", invoice.Id, invoice.InvoiceNumber, token);
+            var stockChanges = request.Lines
+                .Where(line => line.ProductId.HasValue)
+                .Select(line => (line.ProductId.GetValueOrDefault(), -line.Quantity));
+            await ApplyStockChanges(unitOfWork, products, stockChanges, location.Id, "Sale", invoice.Id, invoice.InvoiceNumber, token);
             if (request.PaidAmount > 0)
                 await AddCustomerPayment(unitOfWork, customer.Id, invoice.Id, request.PaidAmount, request.PaymentMethod, DateTimeOffset.UtcNow, token);
             await unitOfWork.SaveChangesAsync(token);
@@ -425,11 +435,12 @@ public sealed class CreateSalesInvoiceHandler(IUnitOfWork unitOfWork) : IRequest
         ["paymentStatus"] = PaymentStatus(paid, totals.Total), ["paymentMethod"] = method,
         ["lines"] = salesLines.Select(line =>
         {
-            var product = products.GetValueOrDefault(line.ProductId);
+            var product = line.ProductId is { } productId ? products.GetValueOrDefault(productId) : null;
             var brand = product?.BrandId is { } brandId ? brands.GetValueOrDefault(brandId) : null;
             return new Dictionary<string, object?>
             {
                 ["productId"] = line.ProductId, ["productName"] = line.ProductNameSnapshot,
+                ["quantityUnit"] = line.QuantityUnitSnapshot,
                 ["brandId"] = product?.BrandId, ["brandName"] = brand?.Name, ["companyName"] = brand?.CompanyName,
                 ["quantity"] = line.Quantity, ["rate"] = line.SellingPrice, ["sellingPrice"] = line.SellingPrice,
                 ["discountPercentage"] = line.DiscountPercentage, ["gstPercentage"] = line.GstPercentage
@@ -748,7 +759,8 @@ public sealed class InvoiceDetailHandler(IUnitOfWork unitOfWork) : IRequestHandl
             var invoice = await unitOfWork.Repository<SalesInvoice>().FindAsync(cancellationToken, request.Id);
             if (invoice is null) return null;
             var lines = await unitOfWork.Repository<SalesInvoiceLine>().Query().Where(item => item.SalesInvoiceId == invoice.Id).OrderBy(item => item.LineNumber).ToListAsync(cancellationToken);
-            var productIds = lines.Select(line => line.ProductId).Distinct().ToArray();
+            var productIds = lines.Where(line => line.ProductId.HasValue)
+                .Select(line => line.ProductId.GetValueOrDefault()).Distinct().ToArray();
             var products = await unitOfWork.Repository<Product>().Query().Where(item => productIds.Contains(item.Id)).ToDictionaryAsync(item => item.Id, cancellationToken);
             var brands = await CreateSalesInvoiceHandler.LoadBrands(unitOfWork, products.Values.Select(product => product.BrandId), cancellationToken);
             var customer = invoice.CustomerId is { } customerId ? await unitOfWork.Repository<Customer>().FindAsync(cancellationToken, customerId) : null;

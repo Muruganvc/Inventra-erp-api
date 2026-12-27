@@ -65,7 +65,7 @@ public sealed class RunReportHandler(IUnitOfWork unitOfWork) : IRequestHandler<R
         return invoices.Select(invoice =>
         {
             var invoiceLines = lines.Where(line => line.SalesInvoiceId == invoice.Id).ToArray();
-            var firstProduct = invoiceLines.FirstOrDefault() is { } first && products.TryGetValue(first.ProductId, out var product) ? product : null;
+            var firstProduct = invoiceLines.FirstOrDefault() is { ProductId: { } productId } && products.TryGetValue(productId, out var product) ? product : null;
             var paidAmount = paid.Where(item => item.SalesInvoiceId == invoice.Id).Sum(item => item.Amount);
             return new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
             {
@@ -104,15 +104,16 @@ public sealed class RunReportHandler(IUnitOfWork unitOfWork) : IRequestHandler<R
         var invoiceIds = await uow.Repository<SalesInvoice>().Query().Where(item => item.InvoiceDate >= request.From && item.InvoiceDate <= request.To && item.Status == "Posted").Select(item => item.Id).ToArrayAsync(token);
         var lines = await uow.Repository<SalesInvoiceLine>().Query().Where(item => invoiceIds.Contains(item.SalesInvoiceId)).ToListAsync(token);
         var products = await uow.Repository<Product>().Query().ToDictionaryAsync(item => item.Id, token);
-        return lines.GroupBy(item => item.ProductId).Select(group =>
+        return lines.GroupBy(item => (item.ProductId, CustomName: item.ProductId is null ? item.ProductNameSnapshot : null)).Select(group =>
         {
-            products.TryGetValue(group.Key, out var product);
+            var product = group.Key.ProductId is { } productId ? products.GetValueOrDefault(productId) : null;
             var revenue = group.Sum(item => item.LineTotal);
             var cost = group.Sum(item => item.Quantity * (product?.PurchasePrice ?? 0m));
             return new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
             {
-                ["productCode"] = product?.ProductCode ?? string.Empty, ["productName"] = product?.ProductName ?? string.Empty,
-                ["quantitySold"] = group.Sum(item => item.Quantity), ["revenue"] = revenue, ["grossProfit"] = revenue - cost
+                ["productCode"] = product?.ProductCode ?? string.Empty, ["productName"] = product?.ProductName ?? group.Key.CustomName ?? string.Empty,
+                ["quantitySold"] = group.Sum(item => item.Quantity), ["revenue"] = revenue,
+                ["grossProfit"] = product is null ? null : revenue - cost
             };
         }).ToList();
     }
@@ -123,7 +124,8 @@ public sealed class RunReportHandler(IUnitOfWork unitOfWork) : IRequestHandler<R
         var lines = await uow.Repository<SalesInvoiceLine>().Query().Where(item => ids.Contains(item.SalesInvoiceId)).ToListAsync(token);
         var products = await uow.Repository<Product>().Query().ToDictionaryAsync(item => item.Id, token);
         var categories = await uow.Repository<Category>().Query().ToDictionaryAsync(item => item.Id, item => item.Name, token);
-        return lines.Where(line => products.ContainsKey(line.ProductId)).GroupBy(line => products[line.ProductId].CategoryId).Select(group => new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+        return lines.Where(line => line.ProductId.HasValue && products.ContainsKey(line.ProductId.Value))
+            .GroupBy(line => products[line.ProductId.GetValueOrDefault()].CategoryId).Select(group => new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
         {
             ["categoryName"] = categories.GetValueOrDefault(group.Key, string.Empty),
             ["invoiceCount"] = group.Select(item => item.SalesInvoiceId).Distinct().Count(),
@@ -137,8 +139,8 @@ public sealed class RunReportHandler(IUnitOfWork unitOfWork) : IRequestHandler<R
         var lines = await uow.Repository<SalesInvoiceLine>().Query().Where(item => ids.Contains(item.SalesInvoiceId)).ToListAsync(token);
         var products = await uow.Repository<Product>().Query().ToDictionaryAsync(item => item.Id, token);
         var brands = await uow.Repository<Brand>().Query().ToDictionaryAsync(item => item.Id, item => item.Name, token);
-        return lines.Where(line => products.TryGetValue(line.ProductId, out var product) && product.BrandId.HasValue)
-            .GroupBy(line => products[line.ProductId].BrandId!.Value).Select(group => new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+        return lines.Where(line => line.ProductId.HasValue && products.TryGetValue(line.ProductId.Value, out var product) && product.BrandId.HasValue)
+            .GroupBy(line => products[line.ProductId.GetValueOrDefault()].BrandId!.Value).Select(group => new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
             {
                 ["brandName"] = brands.GetValueOrDefault(group.Key, string.Empty),
                 ["invoiceCount"] = group.Select(item => item.SalesInvoiceId).Distinct().Count(),
@@ -272,12 +274,12 @@ public sealed class DashboardSummaryHandler(IUnitOfWork unitOfWork) : IRequestHa
             ["partyName"] = suppliers.GetValueOrDefault(item.SupplierId, string.Empty),
             ["date"] = item.InvoiceDate, ["amount"] = item.TotalAmount, ["status"] = item.Status
         }).ToArray();
-        var topProducts = lineRows.GroupBy(item => item.ProductId).Select(group =>
+        var topProducts = lineRows.GroupBy(item => (item.ProductId, CustomName: item.ProductId is null ? item.ProductNameSnapshot : null)).Select(group =>
         {
-            var product = products.FirstOrDefault(item => item.Id == group.Key);
+            var product = group.Key.ProductId is { } productId ? products.FirstOrDefault(item => item.Id == productId) : null;
             return new Dictionary<string, object?>
             {
-                ["id"] = group.Key, ["productName"] = product?.ProductName ?? string.Empty,
+                ["id"] = group.Key.ProductId, ["productName"] = product?.ProductName ?? group.Key.CustomName ?? string.Empty,
                 ["productCode"] = product?.ProductCode ?? string.Empty, ["quantitySold"] = group.Sum(item => item.Quantity),
                 ["revenue"] = group.Sum(item => item.LineTotal)
             };

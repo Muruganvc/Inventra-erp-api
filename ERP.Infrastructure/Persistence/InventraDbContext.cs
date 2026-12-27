@@ -228,7 +228,7 @@ public sealed class InventraDbContext(
             [typeof(PurchaseInvoice)] = new() { ["InvoiceNumber"] = 40, ["SupplierInvoiceNumber"] = 80, ["Status"] = 16, ["Notes"] = 2000 },
             [typeof(PurchaseInvoiceLine)] = new() { ["ProductCodeSnapshot"] = 40, ["ProductNameSnapshot"] = 200, ["HsnCodeSnapshot"] = 16 },
             [typeof(SalesInvoice)] = new() { ["InvoiceNumber"] = 40, ["Status"] = 16, ["Notes"] = 2000 },
-            [typeof(SalesInvoiceLine)] = new() { ["ProductCodeSnapshot"] = 40, ["ProductNameSnapshot"] = 200, ["HsnCodeSnapshot"] = 16 },
+            [typeof(SalesInvoiceLine)] = new() { ["ProductCodeSnapshot"] = 40, ["ProductNameSnapshot"] = 200, ["QuantityUnitSnapshot"] = 16, ["HsnCodeSnapshot"] = 16 },
             [typeof(GuestOrder)] = new() { ["OrderNumber"] = 40, ["CustomerName"] = 200, ["CustomerPhone"] = 32, ["Status"] = 16 },
             [typeof(GuestOrderLine)] = new() { ["ProductCodeSnapshot"] = 40, ["ProductNameSnapshot"] = 200 },
             [typeof(PurchaseReturn)] = new() { ["ReturnNumber"] = 40, ["Reason"] = 1000 },
