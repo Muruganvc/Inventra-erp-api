@@ -180,7 +180,7 @@ public sealed class CreateSalesInvoiceHandler(IUnitOfWork unitOfWork) : IRequest
             }
             var invoice = new SalesInvoice
             {
-                InvoiceNumber = await NextNumber(unitOfWork, "SAL", token),
+                InvoiceNumber = await NextNumber(unitOfWork, "Sales", "SAL", token),
                 CustomerId = customer.Id,
                 InvoiceDate = request.InvoiceDate,
                 Status = "Posted",
@@ -435,10 +435,13 @@ public sealed class CreateSalesInvoiceHandler(IUnitOfWork unitOfWork) : IRequest
     };
 
     internal static string PaymentStatus(decimal paid, decimal total) => paid >= total ? "Paid" : paid > 0 ? "Partial" : "Unpaid";
-    internal static async Task<string> NextNumber(IUnitOfWork unitOfWork, string prefix, CancellationToken token)
+    internal static async Task<string> NextNumber(IUnitOfWork unitOfWork, string documentType, string fallbackPrefix, CancellationToken token)
     {
         var profile = await unitOfWork.Repository<CompanyProfile>().Query().FirstOrDefaultAsync(item => item.IsSingleton, token);
-        return $"{(string.IsNullOrWhiteSpace(profile?.InvoicePrefix) ? prefix : profile.InvoicePrefix)}-{DateTimeOffset.UtcNow:yyyyMMddHHmmssfff}-{Guid.NewGuid():N}"[..36];
+        var configuredPrefix = profile?.InvoicePrefix;
+        var prefix = string.IsNullOrWhiteSpace(configuredPrefix) ? fallbackPrefix : configuredPrefix.Trim();
+        var sequence = await unitOfWork.NextInvoiceSequenceAsync(documentType, prefix, token);
+        return $"{prefix}-{sequence:D6}";
     }
 }
 
@@ -462,7 +465,7 @@ public sealed class CreatePurchaseInvoiceHandler(IUnitOfWork unitOfWork) : IRequ
         {
             var invoice = new PurchaseInvoice
             {
-                InvoiceNumber = await CreateSalesInvoiceHandler.NextNumber(unitOfWork, "PUR", token),
+                InvoiceNumber = await CreateSalesInvoiceHandler.NextNumber(unitOfWork, "Purchase", "PUR", token),
                 SupplierId = supplier.Id, SupplierInvoiceNumber = request.SupplierInvoiceNumber.Trim(),
                 InvoiceDate = request.InvoiceDate, Status = "Posted", Subtotal = totals.Subtotal,
                 DiscountAmount = totals.Discount, TaxAmount = totals.Tax, TotalAmount = totals.Total, Notes = request.Notes
